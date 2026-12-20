@@ -1,0 +1,151 @@
+spring:
+  application:
+    name: classroom-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:${DATABASE_URL:jdbc:postgresql://localhost:5432/quran_classroom}}
+    username: ${SPRING_DATASOURCE_USERNAME:${DATABASE_USER:quran_platform}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${DATABASE_PASSWORD:quran_platform_dev_password}}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 105MB
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    default-property-inclusion: non_null
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8081/realms/quran-platform}
+
+server:
+  port: ${SERVER_PORT:8103}
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+  default-produces-media-type: application/json
+
+logging:
+  pattern:
+    level: "%5p [traceId=%X{traceId:-}]"
+  level:
+    root: INFO
+    com.example.quranplatform: INFO
+
+app:
+  security:
+    issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8081/realms/quran-platform}
+    audience: ${KEYCLOAK_AUDIENCE:quran-platform-api}
+    auto-provision: ${APP_AUTO_PROVISION:true}
+    cors-allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:4200}
+    token-secret: ${APP_TOKEN_SECRET:change-me-in-production-local-dev-secret}
+    download-token-ttl-seconds: 300
+    upload-token-ttl-seconds: 900
+    bff-client-id: ${KEYCLOAK_BFF_CLIENT_ID:quran-platform-bff}
+    bff-client-secret: ${KEYCLOAK_BFF_CLIENT_SECRET:dev-only-change-me-bff-secret}
+    cookie-secure: ${APP_AUTH_COOKIE_SECURE:false}
+  storage:
+    type: ${APP_STORAGE_TYPE:local}
+    local-path: ${APP_STORAGE_LOCAL_PATH:./local-storage}
+    bucket: ${APP_STORAGE_BUCKET:quran-platform-private}
+    region: ${APP_STORAGE_REGION:us-east-1}
+    endpoint: ${APP_STORAGE_ENDPOINT:}
+    access-key: ${APP_STORAGE_ACCESS_KEY:}
+    secret-key: ${APP_STORAGE_SECRET_KEY:}
+    max-upload-bytes: 52428800
+  quran:
+    expected-warsh-ayahs: 6214
+    expected-mushaf-pages: 604
+    max-import-bytes: 104857600
+    allow-synthetic-provider: ${APP_QURAN_ALLOW_SYNTHETIC_PROVIDER:false}
+    auto-import-free-warsh: ${APP_QURAN_AUTO_IMPORT_WARSH:false}
+    free-warsh:
+      edition-code: kfgqpc-warsh-v2-1
+      source-url: ${APP_QURAN_WARSH_SOURCE_URL:https://cdn.quran.ws/KFGQPC/resources/quran-dev/uthmanic-warsh/UthmanicWarsh_v2-1.zip}
+      source-sha256: d847a7e7002dfbed5d28db6684fd1d9c3d50b8bb63ad64cb38a46b9dad788b47
+      archive-member: "UthmanicWarsh_v2-1 data/warshData_v2-1.json"
+      cache-dir: ${APP_QURAN_WARSH_CACHE_DIR:./data/quran-sources}
+      page-artwork-base-url: ${APP_QURAN_WARSH_PAGE_ARTWORK_BASE_URL:https://cdn.quran.ws/svg/pages/v1.1.1/warsh-kfqc/}
+    auto-import-free-warsh-audio: ${APP_QURAN_AUTO_IMPORT_WARSH_AUDIO:false}
+  jobs:
+    enabled: ${APP_JOBS_ENABLED:true}
+    schedule-generation-horizon-weeks: 10
+    outbox-interval-ms: 2000
+    reminder-interval-ms: 60000
+    reminder-lead-minutes: 1440
+    scan-interval-ms: 5000
+    export-interval-ms: 3000
+    session-generation-cron: "0 0 1 * * *"
+    absence-detection-cron: "0 30 2 * * *"
+  policy:
+    consecutive-absence-threshold: 3
+    rolling-absence-window-days: 30
+    rolling-absence-threshold: 5
+    count-excused-absences: false
+    allow-partial-attendance: false
+    teacher-can-mark-attendance: true
+    teacher-can-manage-memberships: false
+    responsible-can-view-corrections: false
+    responsible-can-review-verse-activity: false
+    attendance-image-allow-absent-names: true
+    student-audio-submissions-enabled: true
+    default-verse-activity-deadline-hours: 24
+  export:
+    pdf-font-path: ${APP_EXPORT_PDF_FONT_PATH:}
+  keycloak:
+    admin-enabled: ${APP_KEYCLOAK_ADMIN_ENABLED:true}
+    server-url: ${KEYCLOAK_SERVER_URL:http://localhost:8081}
+    realm: ${KEYCLOAK_REALM:quran-platform}
+    client-id: ${KEYCLOAK_ADMIN_CLIENT_ID:quran-platform-admin}
+    client-secret: ${KEYCLOAK_ADMIN_CLIENT_SECRET:dev-only-change-me-admin-secret}
+    default-redirect-uri: http://localhost:4200/*
+  integrations:
+    email-enabled: ${APP_EMAIL_ENABLED:false}
+    from-email: ${APP_EMAIL_FROM:no-reply@example.invalid}
+    whatsapp-enabled: ${APP_WHATSAPP_ENABLED:false}
+    whatsapp-api-url: ${APP_WHATSAPP_API_URL:}
+    whatsapp-token: ${APP_WHATSAPP_TOKEN:}
+    whatsapp-phone-number-id: ${APP_WHATSAPP_PHONE_NUMBER_ID:}
+  clients:
+    access-url: ${APP_CLIENTS_ACCESS_URL:http://localhost:8101}
+    quran-url: ${APP_CLIENTS_QURAN_URL:http://localhost:8102}
+    classroom-url: ${APP_CLIENTS_CLASSROOM_URL:http://localhost:8103}
+    learning-url: ${APP_CLIENTS_LEARNING_URL:http://localhost:8104}
+    notification-url: ${APP_CLIENTS_NOTIFICATION_URL:http://localhost:8105}
+    reporting-url: ${APP_CLIENTS_REPORTING_URL:http://localhost:8106}
+    admin-url: ${APP_CLIENTS_ADMIN_URL:http://localhost:8107}
+    internal-api-key: ${APP_INTERNAL_API_KEY:dev-internal-api-key-change-me}
+    connect-timeout-ms: 2000
+    read-timeout-ms: 10000
+    max-retries: 1
+    circuit-failure-threshold: 5
+    circuit-open-ms: 30000
+    events-relay-enabled: ${APP_EVENTS_RELAY_ENABLED:true}

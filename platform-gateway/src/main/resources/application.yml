@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: platform-gateway
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    level: "%5p [traceId=%X{traceId:-}]"
+  level:
+    root: INFO
+    com.example.quranplatform.gateway: INFO
+
+gateway:
+  connect-timeout-ms: ${GATEWAY_CONNECT_TIMEOUT_MS:2000}
+  request-timeout-seconds: ${GATEWAY_REQUEST_TIMEOUT_SECONDS:60}
+  cors-allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:4200}
+  clients:
+    access-url: ${ACCESS_SERVICE_URL:http://localhost:8101}
+    quran-url: ${QURAN_SERVICE_URL:http://localhost:8102}
+    classroom-url: ${CLASSROOM_SERVICE_URL:http://localhost:8103}
+    learning-url: ${LEARNING_SERVICE_URL:http://localhost:8104}
+    notification-url: ${NOTIFICATION_SERVICE_URL:http://localhost:8105}
+    reporting-url: ${REPORTING_SERVICE_URL:http://localhost:8106}
+    admin-url: ${ADMIN_SERVICE_URL:http://localhost:8107}

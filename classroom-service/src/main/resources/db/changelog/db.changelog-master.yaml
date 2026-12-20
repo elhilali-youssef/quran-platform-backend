@@ -1,0 +1,34 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-init-schema
+      author: quran-platform
+      comment: Initial schema owned by this service (tables, constraints and indexes)
+      changes:
+        - sqlFile:
+            path: db/changelog/001-init-schema.sql
+            relativeToChangelogFile: false
+            splitStatements: true
+            endDelimiter: ";"
+      rollback:
+        - sql:
+            sql: |
+              DROP SCHEMA public CASCADE;
+              CREATE SCHEMA public;
+
+  - changeSet:
+      id: 002-verse-activity-details
+      author: quran-platform
+      comment: Add activity type, definitions and sections to verse activities
+      changes:
+        - sqlFile:
+            path: db/changelog/002-verse-activity-details.sql
+            relativeToChangelogFile: false
+            splitStatements: true
+            endDelimiter: ";"
+      rollback:
+        - sql:
+            sql: |
+              ALTER TABLE verse_activities DROP COLUMN IF EXISTS sections_json;
+              ALTER TABLE verse_activities DROP COLUMN IF EXISTS definitions_json;
+              ALTER TABLE verse_activities DROP CONSTRAINT IF EXISTS ck_verse_activity_type;
+              ALTER TABLE verse_activities DROP COLUMN IF EXISTS activity_type;

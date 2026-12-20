@@ -1,0 +1,405 @@
+# Local development stack: PostgreSQL (one database per microservice) + Keycloak + MinIO
+# + seven Spring Boot services + the Spring Cloud-free edge gateway.
+#
+# Usage:
+#   cp .env.example .env
+#   docker compose up -d --build   (gateway on http://localhost:8080; direct service ports 8101-8107)
+#   cd frontend && npm start       (Angular dev server on http://localhost:4200, proxies /api to :8080)
+#
+# The per-service databases are created by infra/postgres/init-databases.sql on a FRESH
+# postgres-data volume. If you are upgrading a volume from the monolith stack, either run
+# `docker compose down -v` in local dev or create the seven databases manually before starting.
+#
+# To run the services on the host instead, start only the infrastructure and run Maven/Gradle-free
+# Spring Boot per module (see README):
+#   docker compose up -d postgres keycloak minio minio-init
+#   mvn -pl access-service spring-boot:run      # repeat for quran/classroom/learning/notification/reporting/admin
+#   mvn -pl platform-gateway spring-boot:run
+
+x-app-env: &app-env
+  SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-quran_platform}
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-quran_platform_dev_password}
+  # Inside the Docker network every service reaches Keycloak as http://keycloak:8080.
+  KEYCLOAK_ISSUER_URI: http://keycloak:8080/realms/quran-platform
+  KEYCLOAK_SERVER_URL: http://keycloak:8080
+  KEYCLOAK_REALM: quran-platform
+  KEYCLOAK_AUDIENCE: quran-platform-api
+  KEYCLOAK_BFF_CLIENT_ID: quran-platform-bff
+  KEYCLOAK_BFF_CLIENT_SECRET: ${KEYCLOAK_BFF_CLIENT_SECRET:-dev-only-change-me-bff-secret}
+  APP_KEYCLOAK_ADMIN_ENABLED: "true"
+  KEYCLOAK_ADMIN_CLIENT_ID: quran-platform-admin
+  KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-dev-only-change-me-admin-secret}
+  APP_AUTO_PROVISION: ${APP_AUTO_PROVISION:-true}
+  APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:4200}
+  APP_AUTH_COOKIE_SECURE: ${APP_AUTH_COOKIE_SECURE:-false}
+  APP_TOKEN_SECRET: ${APP_TOKEN_SECRET:-change-me-in-production-local-dev-secret}
+  APP_INTERNAL_API_KEY: ${APP_INTERNAL_API_KEY:-dev-internal-api-key-change-me}
+  # Service-to-service base URLs (internal HTTP API clients).
+  APP_CLIENTS_ACCESS_URL: http://access-service:8101
+  APP_CLIENTS_QURAN_URL: http://quran-service:8102
+  APP_CLIENTS_CLASSROOM_URL: http://classroom-service:8103
+  APP_CLIENTS_LEARNING_URL: http://learning-service:8104
+  APP_CLIENTS_NOTIFICATION_URL: http://notification-service:8105
+  APP_CLIENTS_REPORTING_URL: http://reporting-service:8106
+  APP_CLIENTS_ADMIN_URL: http://admin-service:8107
+  APP_EVENTS_RELAY_ENABLED: ${APP_EVENTS_RELAY_ENABLED:-true}
+  APP_STORAGE_TYPE: ${APP_STORAGE_TYPE:-local}
+  APP_STORAGE_LOCAL_PATH: /data/local-storage
+  APP_STORAGE_BUCKET: ${APP_STORAGE_BUCKET:-quran-platform-private}
+  APP_STORAGE_REGION: ${APP_STORAGE_REGION:-us-east-1}
+  APP_STORAGE_ENDPOINT: ${APP_STORAGE_ENDPOINT:-}
+  APP_STORAGE_ACCESS_KEY: ${APP_STORAGE_ACCESS_KEY:-}
+  APP_STORAGE_SECRET_KEY: ${APP_STORAGE_SECRET_KEY:-}
+  APP_JOBS_ENABLED: ${APP_JOBS_ENABLED:-true}
+  APP_EXPORT_PDF_FONT_PATH: ${APP_EXPORT_PDF_FONT_PATH:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: quran-platform-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-quran_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-quran_platform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quran_platform_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/10-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-quran_platform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0.6
+    container_name: quran-platform-keycloak
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./infra/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && echo -e 'GET /realms/quran-platform HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q '200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  minio:
+    # MinIO removed its Docker Hub images; Silo is a drop-in fork with the same API and env vars.
+    image: pgsty/silo:latest
+    container_name: quran-platform-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio-init:
+    image: pgsty/mc:latest
+    container_name: quran-platform-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin} &&
+      mc mb --ignore-existing local/quran-platform-private &&
+      mc anonymous set none local/quran-platform-private
+      "
+    restart: "no"
+
+  access-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: access-service
+    image: quran-platform-access:local
+    container_name: quran-platform-access
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_access
+    ports:
+      - "8101:8101"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8101/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  quran-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: quran-service
+    image: quran-platform-quran:local
+    container_name: quran-platform-quran
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_quran
+      APP_QURAN_AUTO_IMPORT_WARSH: ${APP_QURAN_AUTO_IMPORT_WARSH:-true}
+      APP_QURAN_AUTO_IMPORT_WARSH_AUDIO: ${APP_QURAN_AUTO_IMPORT_WARSH_AUDIO:-true}
+      APP_QURAN_ALLOW_SYNTHETIC_PROVIDER: ${APP_QURAN_ALLOW_SYNTHETIC_PROVIDER:-false}
+      APP_QURAN_WARSH_CACHE_DIR: /data/quran-sources
+      APP_QURAN_WARSH_SOURCE_URL: ${APP_QURAN_WARSH_SOURCE_URL:-https://cdn.quran.ws/KFGQPC/resources/quran-dev/uthmanic-warsh/UthmanicWarsh_v2-1.zip}
+      APP_QURAN_WARSH_PAGE_ARTWORK_BASE_URL: ${APP_QURAN_WARSH_PAGE_ARTWORK_BASE_URL:-https://cdn.quran.ws/svg/pages/v1.1.1/warsh-kfqc/}
+      APP_QURAN_WARSH_AUDIO_BASE_URL: ${APP_QURAN_WARSH_AUDIO_BASE_URL:-https://everyayah.com/data/warsh/warsh_Abdul_Basit_128kbps/}
+    ports:
+      - "8102:8102"
+    volumes:
+      - quran-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8102/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  classroom-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: classroom-service
+    image: quran-platform-classroom:local
+    container_name: quran-platform-classroom
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_classroom
+    ports:
+      - "8103:8103"
+    volumes:
+      - classroom-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8103/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  learning-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: learning-service
+    image: quran-platform-learning:local
+    container_name: quran-platform-learning
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_learning
+    ports:
+      - "8104:8104"
+    volumes:
+      - learning-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8104/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: notification-service
+    image: quran-platform-notification:local
+    container_name: quran-platform-notification
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_notification
+      # notification-service consumes relayed events locally; it must not relay them back to itself.
+      APP_EVENTS_RELAY_ENABLED: "false"
+      APP_EMAIL_ENABLED: ${APP_EMAIL_ENABLED:-false}
+      APP_EMAIL_FROM: ${APP_EMAIL_FROM:-no-reply@example.invalid}
+      APP_WHATSAPP_ENABLED: ${APP_WHATSAPP_ENABLED:-false}
+      APP_WHATSAPP_API_URL: ${APP_WHATSAPP_API_URL:-}
+      APP_WHATSAPP_TOKEN: ${APP_WHATSAPP_TOKEN:-}
+      APP_WHATSAPP_PHONE_NUMBER_ID: ${APP_WHATSAPP_PHONE_NUMBER_ID:-}
+    ports:
+      - "8105:8105"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8105/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  reporting-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: reporting-service
+    image: quran-platform-reporting:local
+    container_name: quran-platform-reporting
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_reporting
+    ports:
+      - "8106:8106"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8106/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  admin-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: admin-service
+    image: quran-platform-admin:local
+    container_name: quran-platform-admin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      <<: *app-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/quran_admin
+    ports:
+      - "8107:8107"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8107/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  platform-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: platform-gateway
+    image: quran-platform-gateway:local
+    container_name: quran-platform-gateway
+    restart: unless-stopped
+    depends_on:
+      access-service:
+        condition: service_healthy
+      quran-service:
+        condition: service_healthy
+      classroom-service:
+        condition: service_healthy
+      learning-service:
+        condition: service_healthy
+      notification-service:
+        condition: service_healthy
+      reporting-service:
+        condition: service_healthy
+      admin-service:
+        condition: service_healthy
+    environment:
+      APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:4200}
+      ACCESS_SERVICE_URL: http://access-service:8101
+      QURAN_SERVICE_URL: http://quran-service:8102
+      CLASSROOM_SERVICE_URL: http://classroom-service:8103
+      LEARNING_SERVICE_URL: http://learning-service:8104
+      NOTIFICATION_SERVICE_URL: http://notification-service:8105
+      REPORTING_SERVICE_URL: http://reporting-service:8106
+      ADMIN_SERVICE_URL: http://admin-service:8107
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/actuator/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  adminer:
+    image: adminer:latest
+    container_name: quran-platform-adminer
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "8082:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: quran-platform-portainer
+    restart: unless-stopped
+    ports:
+      - "9443:9443"
+      - "9444:9000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer-data:/data
+
+volumes:
+  postgres-data:
+  minio-data:
+  quran-data:
+  classroom-data:
+  learning-data:
+  portainer-data:

@@ -1,0 +1,170 @@
+name: Backend CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test:
+    name: Test and verify contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build and test
+        run: mvn -B -ntp verify
+
+      - name: Verify published OpenAPI contract is up to date
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/merge-openapi.py --check
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: '*/target/surefire-reports/'
+
+  images:
+    name: Build and push ${{ matrix.service }}
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - access-service
+          - quran-service
+          - classroom-service
+          - learning-service
+          - notification-service
+          - reporting-service
+          - admin-service
+          - platform-gateway
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute lowercase GHCR image name
+        id: image
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          repo="${repo,,}"
+          echo "name=${REGISTRY}/${owner}/${repo}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=sha,prefix=sha-,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          build-args: |
+            SERVICE=${{ matrix.service }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy:
+    name: Deploy backend stack to VM
+    needs: [test, images]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_PORT: ${{ secrets.VM_PORT || '22' }}
+      VM_APP_DIR: ${{ vars.VM_APP_DIR || 'quran-platform' }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      GHCR_USER: ${{ github.actor }}
+      GHCR_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate deploy secrets
+        run: |
+          for name in VM_HOST VM_USER VM_SSH_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing GitHub secret ${name}; configure VM_HOST, VM_USER, VM_SSH_KEY and optional VM_PORT."
+              exit 1
+            fi
+          done
+
+      - name: Configure SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -p "$VM_PORT" -H "$VM_HOST" >> ~/.ssh/known_hosts
+          printf 'Host deploy-target\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' \
+            "$VM_HOST" "$VM_USER" "$VM_PORT" "$HOME/.ssh/deploy_key" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Sync compose file and infrastructure config
+        run: |
+          ssh deploy-target "mkdir -p '$VM_APP_DIR/infra'"
+          scp docker-compose.prod.yml "deploy-target:$VM_APP_DIR/docker-compose.prod.yml"
+          scp deploy/.env.production.example "deploy-target:$VM_APP_DIR/.env.production.example"
+          tar -C infra -cf - . | ssh deploy-target "tar -C '$VM_APP_DIR/infra' -xf -"
+
+      - name: Pull images and start backend stack
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh deploy-target "
+            set -euo pipefail
+            cd '$VM_APP_DIR'
+            if [ ! -f .env ]; then
+              echo 'Missing $VM_APP_DIR/.env on the VM. Copy .env.production.example to .env and fill it in once (see deploy/README.md).' >&2
+              exit 1
+            fi
+            docker login ghcr.io -u '$GHCR_USER' --password-stdin
+            docker compose -f docker-compose.prod.yml pull \
+              postgres keycloak access-service quran-service classroom-service learning-service \
+              notification-service reporting-service admin-service platform-gateway
+            docker compose -f docker-compose.prod.yml up -d \
+              postgres keycloak access-service quran-service classroom-service learning-service \
+              notification-service reporting-service admin-service platform-gateway
+            docker compose -f docker-compose.prod.yml ps
+          "

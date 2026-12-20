@@ -1,0 +1,16 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-init-schema
+      author: quran-platform
+      comment: Initial schema owned by this service (tables, constraints and indexes)
+      changes:
+        - sqlFile:
+            path: db/changelog/001-init-schema.sql
+            relativeToChangelogFile: false
+            splitStatements: true
+            endDelimiter: ";"
+      rollback:
+        - sql:
+            sql: |
+              DROP SCHEMA public CASCADE;
+              CREATE SCHEMA public;

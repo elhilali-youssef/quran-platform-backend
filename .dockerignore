@@ -1,0 +1,15 @@
+**/target/
+frontend/
+node_modules/
+.idea/
+.freebuff/
+.cloud-attachments/
+data/
+local-storage/
+docs/
+.git/
+*.log
+.env
+.github/
+scripts/
+infra/

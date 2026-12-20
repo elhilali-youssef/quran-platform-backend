@@ -1,0 +1,15 @@
+target/
+.env
+.idea/
+*.iml
+.DS_Store
+local-storage/
+data/quran-sources/
+*.log
+
+# The frontend is a separate Git repository rooted at frontend/.
+frontend/
+
+# Local tooling attachments.
+.cloud-attachments/
+.freebuff/

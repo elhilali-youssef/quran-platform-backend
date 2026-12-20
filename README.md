@@ -445,10 +445,11 @@ and trace correlation. Domain events are written transactionally to the service-
 
 - Backend workflow `.github/workflows/ci.yml`: on every push/PR it runs `mvn -B -ntp verify`,
   installs PyYAML and runs `python3 scripts/merge-openapi.py --check`, and uploads per-module
-  surefire reports on failure. On `main` it builds one image per service and pushes them to GHCR,
-  then SSHes to the VM and updates the backend stack. The frontend is a separate Git repository
-  (the `frontend/` directory is ignored by the backend `.gitignore`) with its own workflow,
-  Dockerfile and nginx config.
+  surefire reports on failure. On `main` it builds one image per service and pushes them to GHCR.
+  An optional SSH deploy job updates the backend stack when the repository variable
+  `DEPLOY_ENABLED=true` is set; it is skipped by default because GitHub-hosted runners cannot
+  reach a VirtualBox/NAT VM. The frontend is a separate Git repository (the `frontend/` directory
+  is ignored by the backend `.gitignore`) with its own workflow, Dockerfile and nginx config.
 - `Dockerfile`: multi-stage Maven/JRE build with `ARG SERVICE`; builds
   `mvn -pl ${SERVICE} -am ...` and runs the selected Spring Boot jar as a non-root user.
   `.dockerignore` keeps frontend, docs, local data and build output out of the build context.
@@ -462,5 +463,6 @@ and trace correlation. Domain events are written transactionally to the service-
   adding the nginx-served `frontend` service on `APP_PORT` (default 80) and exposing only
   loopback debug ports for Keycloak and the gateway. `deploy/.env.production.example` is the VM
   env template.
-- Split-repository commands, GitHub secrets, first VM bootstrap, Keycloak admin promotion and
-  TLS/production notes are documented in [`deploy/README.md`](deploy/README.md).
+- Split-repository setup, VirtualBox/Ubuntu manual pull deployment, optional GitHub Actions SSH
+  deployment (`DEPLOY_ENABLED`), Keycloak admin promotion and TLS/production notes are documented
+  in [`deploy/README.md`](deploy/README.md).

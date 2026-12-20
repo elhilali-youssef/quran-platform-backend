@@ -110,7 +110,10 @@ jobs:
   deploy:
     name: Deploy backend stack to VM
     needs: [test, images]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Disabled by default for local/VirtualBox VMs behind NAT, which GitHub-hosted runners
+    # cannot reach. Set the repository variable DEPLOY_ENABLED=true only when the VM is
+    # reachable over SSH from GitHub Actions (see deploy/README.md).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

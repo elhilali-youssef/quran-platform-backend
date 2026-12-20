@@ -532,12 +532,13 @@ Services:
 - Backend `.github/workflows/ci.yml`:
   - `test`: Java 21 Temurin + Maven `mvn -B -ntp verify`; Python 3.12 + PyYAML for `python3 scripts/merge-openapi.py --check`; uploads `*/target/surefire-reports/` artifacts on failure.
   - `images`: matrix build of all eight backend images via `Dockerfile` (`SERVICE` build arg) and push to GHCR as `<repo>-<service>:sha-<commit>` and `:latest` (main only).
-  - `deploy` (main only): syncs `docker-compose.prod.yml`, `infra/` and `deploy/.env.production.example` to the VM over SSH, pulls backend/infrastructure images and runs `docker compose -f docker-compose.prod.yml up -d` for them.
-- Frontend `.github/workflows/ci.yml` (in the separate frontend repository): `npm ci`, `python3 scripts/generate-models.py --check`, unit tests and build; pushes the nginx-based frontend image to GHCR; deploys only the `frontend` service on the same VM.
+  - `deploy` (main only, gated by repository variable `DEPLOY_ENABLED=true`; skipped by default): syncs `docker-compose.prod.yml`, `infra/` and `deploy/.env.production.example` to the VM over SSH, pulls backend/infrastructure images and runs `docker compose -f docker-compose.prod.yml up -d` for them.
+- Frontend `.github/workflows/ci.yml` (in the separate frontend repository): `npm ci`, `python3 scripts/generate-models.py --check`, unit tests and build; pushes the nginx-based frontend image to GHCR; deploy job is similarly gated by `DEPLOY_ENABLED=true` and updates only the `frontend` service.
+- VirtualBox/NAT deployment (default mode): GitHub-hosted runners cannot reach a VM behind NAT, so deploy jobs are skipped and images are pulled manually on the Ubuntu VM via `docker compose -f docker-compose.prod.yml pull && up -d`; images are accessed through public GHCR packages or a `read:packages` PAT.
 - `frontend/Dockerfile` + `frontend/nginx.conf`: Node 24 production build served by nginx; SPA history fallback; `/api/` proxied to `platform-gateway:8080` with Docker DNS re-resolution; `/healthz`.
 - `frontend/docs/openapi.yaml`: contract snapshot used by the frontend model generator in its own repository.
 - `docker-compose.prod.yml` + `deploy/.env.production.example`: GHCR image stack with persistent `keycloak-data` volume, loopback-only Keycloak/gateway debug ports, public `APP_PORT` frontend, and required-secret validation.
-- `deploy/README.md`: two-repository push commands, GitHub secrets/variable, VM bootstrap, first admin promotion, rollback and TLS/production notes.
+- `deploy/README.md`: split-repository layout, VirtualBox/NAT manual pull deployment runbook, optional GitHub Actions secrets/variables (`DEPLOY_ENABLED`), first admin promotion, rollback and TLS/production notes.
 
 ### 7.4 Scripts
 
@@ -700,5 +701,5 @@ For offline Maven environments, use `-o` with a populated `-Dmaven.repo.local=..
 
 - Admin overview fix: `AdminReportDto` now references strongly typed `AdminIntegrationsDto`, `AdminQuranDto` and `AdminDatasetSummaryDto`; regenerated `reporting-service/target/openapi.yaml` and `docs/openapi.yaml` (193 schemas); `frontend/src/app/core/api/models.ts` regenerated; admin overview renders typed dataset summaries (`versionLabel`, `status`, `totalAyahs`, `synthetic`, `publishedAt`) instead of stringified JSON. Reporting integration test (5 tests) passes, reporting-service live image rebuilt and restarted, and live gateway `/api/v1/reports/admin` verified.
 - Repository split prep: backend `.gitignore` excludes `frontend/`; frontend has its own `.github/workflows/ci.yml`, `Dockerfile`, `nginx.conf`, `.dockerignore`, `docs/openapi.yaml` snapshot and `--check`-capable `scripts/generate-models.py`; `.claude/` ignored.
-- Deployment assets: `docker-compose.prod.yml`, `deploy/.env.production.example`, `deploy/README.md`.
-- Verified locally: frontend build + 29 unit tests, reporting integration tests, OpenAPI/model sync checks, dev/prod compose config, both workflow YAML parses, nginx syntax + static/deep-link/proxy smoke tests. No GitHub remote/VM deployment has been performed yet (no Git repository, GitHub credentials, or VM details in this environment).
+- Deployment assets: `docker-compose.prod.yml`, `deploy/.env.production.example`, `deploy/README.md`; SSH deploy jobs gated by repository variable `DEPLOY_ENABLED=true` (skipped by default for VirtualBox/NAT VMs, which deploy by manual pull inside the VM).
+- Verified locally: frontend build + 29 unit tests, reporting integration tests, OpenAPI/model sync checks, dev/prod compose config, both workflow YAML parses, nginx syntax + static/deep-link/proxy smoke tests. Both repositories were pushed to GitHub and image builds run in Actions; deployment target is an Ubuntu 26 VirtualBox VM using manual pull deployment.

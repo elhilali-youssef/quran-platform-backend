@@ -31,6 +31,11 @@ public class AdminAudioController {
     private final AudioService service;
     private final CurrentUserService currentUserService;
 
+    @GetMapping("/reciters")
+    public List<ReciterDto> reciters() {
+        return service.listAllReciters(currentUserService.requirePlatformAdmin());
+    }
+
     @PostMapping("/reciters")
     public ReciterDto createReciter(@Valid @RequestBody ReciterRequest request) {
         return service.createReciter(currentUserService.requirePlatformAdmin(), request);

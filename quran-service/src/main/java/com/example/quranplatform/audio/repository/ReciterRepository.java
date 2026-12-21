@@ -10,4 +10,5 @@ import java.util.UUID;
 public interface ReciterRepository extends JpaRepository<Reciter, UUID> {
     Optional<Reciter> findByCodeIgnoreCase(String code);
     List<Reciter> findByActiveTrueOrderByNameArAsc();
+    List<Reciter> findAllByOrderByNameArAsc();
 }

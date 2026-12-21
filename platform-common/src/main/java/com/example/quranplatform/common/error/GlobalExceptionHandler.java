@@ -17,10 +17,12 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.net.URI;
 import java.util.LinkedHashMap;
@@ -104,6 +106,31 @@ public class GlobalExceptionHandler {
         log.warn("Data integrity violation", ex);
         return ResponseEntity.status(HttpStatus.CONFLICT).body(problem(HttpStatus.CONFLICT,
                 ErrorCodes.CONFLICT, "The operation conflicts with existing data or a business constraint.", "Conflict"));
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ProblemDetail> handleResponseStatus(ResponseStatusException ex) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        if (status == null) status = HttpStatus.INTERNAL_SERVER_ERROR;
+        String code = switch (status) {
+            case NOT_FOUND -> ErrorCodes.NOT_FOUND;
+            case FORBIDDEN -> ErrorCodes.FORBIDDEN;
+            case UNAUTHORIZED -> ErrorCodes.UNAUTHORIZED;
+            case BAD_REQUEST -> ErrorCodes.VALIDATION_FAILED;
+            case CONFLICT -> ErrorCodes.CONFLICT;
+            case SERVICE_UNAVAILABLE, BAD_GATEWAY, GATEWAY_TIMEOUT -> ErrorCodes.DEPENDENCY_UNAVAILABLE;
+            default -> status.is4xxClientError() ? ErrorCodes.VALIDATION_FAILED : ErrorCodes.INTERNAL_ERROR;
+        };
+        String detail = ex.getReason() != null && !ex.getReason().isBlank()
+                ? ex.getReason() : status.getReasonPhrase();
+        return ResponseEntity.status(status).body(problem(status, code, detail, status.getReasonPhrase()));
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ProblemDetail> handleMethodNotAllowed(HttpRequestMethodNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(problem(HttpStatus.METHOD_NOT_ALLOWED,
+                "METHOD_NOT_ALLOWED", "Request method '" + ex.getMethod() + "' is not supported for this endpoint.",
+                "Method Not Allowed"));
     }
 
     @ExceptionHandler(Exception.class)

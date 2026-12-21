@@ -17,6 +17,7 @@ public interface AudioService {
     ReciterDto createReciter(CurrentUser actor, ReciterRequest req);
     ReciterDto setReciterActive(CurrentUser actor, UUID reciterId, boolean active);
     List<ReciterDto> listReciters(CurrentUser actor, UUID editionId);
+    List<ReciterDto> listAllReciters(CurrentUser actor);
     AttributionDto createAttribution(CurrentUser actor, AttributionRequest req);
     AttributionDto verifyAttribution(CurrentUser actor, UUID attributionId);
     List<AttributionDto> listAttributions(CurrentUser actor);

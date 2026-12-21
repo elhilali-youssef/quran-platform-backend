@@ -451,6 +451,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ImportResult'
   /api/v1/admin/quran/reciters:
+    get:
+      tags:
+      - Admin - Quran audio metadata
+      operationId: reciters_1
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ReciterDto'
     post:
       tags:
       - Admin - Quran audio metadata

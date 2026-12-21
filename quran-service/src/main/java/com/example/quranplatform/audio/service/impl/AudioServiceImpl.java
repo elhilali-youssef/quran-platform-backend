@@ -101,6 +101,12 @@ public class AudioServiceImpl implements AudioService {
                 .map(audioMapper::toReciterDto).toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<ReciterDto> listAllReciters(CurrentUser actor) {
+        requireAdmin(actor);
+        return reciterRepository.findAllByOrderByNameArAsc().stream().map(audioMapper::toReciterDto).toList();
+    }
+
     // ---- Attributions ----
     @Transactional
     public AttributionDto createAttribution(CurrentUser actor, AttributionRequest req) {

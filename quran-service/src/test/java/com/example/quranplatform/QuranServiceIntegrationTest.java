@@ -110,6 +110,26 @@ class QuranServiceIntegrationTest {
     }
 
     @Test
+    void missingReadingPositionInternalLookupReturns404Not500() throws Exception {
+        mockMvc.perform(get("/internal/v1/quran/reading-positions/latest")
+                        .param("userId", UUID.randomUUID().toString())
+                        .header("X-Internal-Api-Key", INTERNAL_KEY))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void adminReciterListEndpointIsExposedAsGet() throws Exception {
+        String yaml = mockMvc.perform(get("/v3/api-docs.yaml"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        org.assertj.core.api.Assertions.assertThat(yaml).contains("/api/v1/admin/quran/reciters:");
+        mockMvc.perform(get("/api/v1/admin/quran/reciters"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void startupSeedingIsIdempotentAndSyntheticEditionIsClearlyMarked() {
         assertThat(riwayahRepository.findByCodeIgnoreCase("WARSH")).isPresent();
         long editionsBefore = editionRepository.count();
